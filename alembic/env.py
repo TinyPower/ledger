@@ -1,12 +1,12 @@
+import os
 from logging.config import fileConfig
+from pathlib import Path
 
-from sqlalchemy import engine_from_config
-from sqlalchemy import pool
+from sqlalchemy import engine_from_config, pool
 
 from alembic import context
-
-import os
-from pathlib import Path
+from ledger.accounts import models
+from ledger.db import Base
 
 
 def database_url() -> str:
@@ -18,10 +18,19 @@ def database_url() -> str:
                 continue
             key, value = line.split("=", 1)
             os.environ.setdefault(key.strip(), value.strip())
-    url = os.environ.get("DATABASE_URL")
+
+    choice = context.get_x_argument(as_dictionary=True).get("db", "dev")
+    urls = {
+        "dev": os.environ.get("DATABASE_URL"),
+        "test": os.environ.get("TEST_DATABASE_URL"),
+    }
+    if choice not in urls:
+        raise RuntimeError("db must be dev or test")
+    url = urls[choice]
     if not url:
-        raise RuntimeError("DATABASE_URL is not set")
+        raise RuntimeError(f"{choice} database URL is not set")
     return url
+
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
@@ -36,7 +45,7 @@ if config.config_file_name is not None:
 # for 'autogenerate' support
 # from myapp import mymodel
 # target_metadata = mymodel.Base.metadata
-target_metadata = None
+target_metadata = Base.metadata
 
 # other values from the config, defined by the needs of env.py,
 # can be acquired:
@@ -84,9 +93,7 @@ def run_migrations_online() -> None:
     )
 
     with connectable.connect() as connection:
-        context.configure(
-            connection=connection, target_metadata=target_metadata
-        )
+        context.configure(connection=connection, target_metadata=target_metadata)
 
         with context.begin_transaction():
             context.run_migrations()
