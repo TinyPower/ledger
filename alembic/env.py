@@ -1,28 +1,18 @@
-import os
 from logging.config import fileConfig
-from pathlib import Path
 
 from sqlalchemy import engine_from_config, pool
 
 from alembic import context
 from ledger.accounts import models
+from ledger.config import settings
 from ledger.db import Base
 
 
 def database_url() -> str:
-    env_path = Path(__file__).resolve().parents[1] / ".env"
-    if env_path.exists():
-        for line in env_path.read_text().splitlines():
-            line = line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            key, value = line.split("=", 1)
-            os.environ.setdefault(key.strip(), value.strip())
-
     choice = context.get_x_argument(as_dictionary=True).get("db", "dev")
     urls = {
-        "dev": os.environ.get("DATABASE_URL"),
-        "test": os.environ.get("TEST_DATABASE_URL"),
+        "dev": settings.database_url,
+        "test": settings.test_database_url,
     }
     if choice not in urls:
         raise RuntimeError("db must be dev or test")

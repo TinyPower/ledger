@@ -38,7 +38,9 @@ class TestCurrencyCount:
             (2, do_not_raise()),
         ],
     )
-    def test_card_account_currencies(self, account_type, currency_count, expectation):
+    def test_card_and_brokerage_account_currencies(
+        self, account_type, currency_count, expectation
+    ):
         currencies = set(("USD", "EUR", "GBP")[:currency_count])
         with expectation:
             AccountCreate(
