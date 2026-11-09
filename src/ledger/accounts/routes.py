@@ -68,6 +68,7 @@ def account_archive(id: UUID, session: SessionDep):
         raise HTTPException(status_code=404, detail="Account not found")
     row.archived = True
     session.add(row)
+    session.flush()
     return True
 
 
@@ -100,4 +101,5 @@ def account_edit(id: UUID, account: AccountUpdate, session: SessionDep):
             value = [AccountCurrency(code=code) for code in value]
         setattr(row, key, value)
     session.add(row)
+    session.flush()
     return row
