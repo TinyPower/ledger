@@ -5,6 +5,7 @@ from sqlalchemy import engine_from_config, pool
 from alembic import context
 from ledger.accounts import models as account_models
 from ledger.types import models as type_models
+from ledger.categories import models as category_models
 from ledger.config import settings
 from ledger.db import Base
 

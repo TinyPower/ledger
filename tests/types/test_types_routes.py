@@ -5,10 +5,10 @@ from fastapi.testclient import TestClient
 from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
-from ledger.types.models import Type
-from ledger.types.routes import get_session
 from ledger.config import settings
 from ledger.db import Database
+from ledger.types.models import Type
+from ledger.types.routes import get_session
 from routes import app
 
 db = Database(settings.test_database_url)
