@@ -6,6 +6,7 @@ from alembic import context
 from ledger.accounts import models as account_models
 from ledger.types import models as type_models
 from ledger.categories import models as category_models
+from ledger.transactions import models as transaction_models
 from ledger.config import settings
 from ledger.db import Base
 
