@@ -1,4 +1,5 @@
 from collections.abc import Generator
+from datetime import datetime, UTC
 from typing import Annotated
 from uuid import UUID
 
@@ -9,8 +10,9 @@ from sqlalchemy.orm import Session
 
 from ledger.config import settings
 from ledger.db import Database
-from ledger.types.models import Type
+from ledger.types.models import Type, TypeRevision
 from ledger.types.schemas import Type as TypeSchema
+from ledger.types.schemas import TypeRevision as TypeRevisionSchema
 from ledger.types.schemas import TypeCreate, TypeUpdate
 
 router = APIRouter(prefix="/types")
@@ -56,6 +58,14 @@ def types_archive(id: UUID, session: SessionDep):
     row = session.query(Type).filter(Type.id == id).first()
     if row is None:
         raise HTTPException(status_code=404, detail="Type not found")
+    if not row.archived:
+        session.add(
+            TypeRevision(
+                type_id=row.id,
+                recorded_at=datetime.now(UTC),
+                changes={"archived": {"old": False, "new": True}},
+            )
+        )
     row.archived = True
     session.add(row)
     session.flush()
@@ -68,18 +78,46 @@ def types_edit(id: UUID, types: TypeUpdate, session: SessionDep):
     if row is None:
         raise HTTPException(status_code=404, detail="Type not found")
     changes = types.model_dump(exclude_unset=True)
-    merged = {
+    current = {
         "name": row.name,
         "description": row.description,
         "direction": row.direction,
     }
+    merged = current.copy()
     merged.update(changes)
     try:
         TypeCreate.model_validate(merged)
     except ValidationError as exc:
         raise RequestValidationError(exc.errors()) from exc
+    dict = {}
     for key, value in merged.items():
+        old = current[key]
+        new = value
+        if old == new:
+            continue
+        dict[key] = {"old": old, "new": new}
         setattr(row, key, value)
+    if dict:
+        session.add(
+            TypeRevision(
+                type_id=row.id,
+                recorded_at=datetime.now(UTC),
+                changes=dict,
+            )
+        )
     session.add(row)
     session.flush()
     return row
+
+
+@router.get("/{id}/revisions", response_model=list[TypeRevisionSchema], status_code=200)
+def types_get_revisions(id: UUID, session: SessionDep):
+    row = session.query(Type).filter(Type.id == id).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Type not found")
+    return (
+        session.query(TypeRevision)
+        .filter(TypeRevision.type_id == row.id)
+        .order_by(TypeRevision.recorded_at)
+        .all()
+    )

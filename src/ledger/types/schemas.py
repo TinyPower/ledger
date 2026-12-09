@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Literal, Self
 from uuid import UUID
 
@@ -38,3 +39,12 @@ class TypeUpdate(BaseModel):
         if self.name == "":
             raise ValueError("Type name cannot be empty.")
         return self
+
+
+class TypeRevision(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    type_id: UUID
+    recorded_at: datetime
+    changes: dict

@@ -1,11 +1,12 @@
 from collections.abc import Generator
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
-from ledger.categories.models import Category
+from ledger.categories.models import Category, CategoryRevision
 from ledger.categories.routes import get_session
 from ledger.config import settings
 from ledger.db import Database
@@ -26,6 +27,19 @@ app.dependency_overrides[get_session] = get_test_session
 app.dependency_overrides[get_types_session] = get_test_session
 
 
+def revisions_for(category_id: str):
+    client = TestClient(app)
+    response = client.get(f"/categories/{category_id}/revisions")
+    assert response.status_code == 200
+    return [
+        {
+            "changes": row["changes"],
+            "recorded_at": datetime.fromisoformat(row["recorded_at"]),
+        }
+        for row in response.json()
+    ]
+
+
 class TestCategoryRoutes:
     @pytest.fixture(scope="function", autouse=True)
     def cleanup_categories(self):
@@ -33,6 +47,7 @@ class TestCategoryRoutes:
         with db.session() as session:
             session.execute(delete(Category))
             session.execute(delete(Type))
+            session.execute(delete(CategoryRevision))
 
     @pytest.fixture
     def category_type(self) -> str:
@@ -381,6 +396,14 @@ class TestCategoryRoutes:
         assert result[0]["cashback_eligibility"] is False
         assert result[0]["archived"] is True
 
+        revision = revisions_for(category_id)
+        assert len(revision) == 1
+        revision = revision[0]
+        assert revision["changes"] == {"archived": {"old": False, "new": True}}
+        recorded_at = revision["recorded_at"]
+        assert recorded_at.tzinfo is not None
+        assert abs(datetime.now(UTC) - recorded_at) < timedelta(seconds=5)
+
     @staticmethod
     def test_archive_invalid_category():
         client = TestClient(app)
@@ -422,6 +445,14 @@ class TestCategoryRoutes:
         assert result["cashback_eligibility"] is False
         assert result["archived"] is True
 
+        revision = revisions_for(category_id)
+        assert len(revision) == 1
+        revision = revision[0]
+        assert revision["changes"] == {"archived": {"old": False, "new": True}}
+        recorded_at = revision["recorded_at"]
+        assert recorded_at.tzinfo is not None
+        assert abs(datetime.now(UTC) - recorded_at) < timedelta(seconds=5)
+
         response = client.post(f"/categories/{category_id}/archive")
         assert response.status_code == 200
 
@@ -434,6 +465,11 @@ class TestCategoryRoutes:
         assert result["type_id"] == category_type
         assert result["cashback_eligibility"] is False
         assert result["archived"] is True
+
+        revision = revisions_for(category_id)
+        assert len(revision) == 1
+        revision = revision[0]
+        assert revision["changes"] == {"archived": {"old": False, "new": True}}
 
     ## Patch
     @staticmethod
@@ -448,12 +484,14 @@ class TestCategoryRoutes:
 
         response = client.post(
             "/categories",
-            json={
-                "name": "Test Category",
-                "description": "Test Category Description",
-                "type_id": category_type,
-                "cashback_eligibility": False,
-            },
+            json=(
+                original := {
+                    "name": "Test Category",
+                    "description": "Test Category Description",
+                    "type_id": category_type,
+                    "cashback_eligibility": False,
+                }
+            ),
         )
         assert response.status_code == 201
         category_id = response.json()["id"]
@@ -476,6 +514,19 @@ class TestCategoryRoutes:
         result = response.json()
 
         assert result[changed_field] == full_body[changed_field]
+
+        revisions = revisions_for(category_id)
+        assert len(revisions) == 1
+        revisions = revisions[0]
+        assert revisions["changes"] == {
+            changed_field: {
+                "old": original[changed_field],
+                "new": full_body[changed_field],
+            }
+        }
+        recorded_at = revisions["recorded_at"]
+        assert recorded_at.tzinfo is not None
+        assert abs(datetime.now(UTC) - recorded_at) < timedelta(seconds=5)
 
     @staticmethod
     def test_patch_valid_category_name_strip(category_type):
@@ -506,6 +557,19 @@ class TestCategoryRoutes:
         result = response.json()
         assert result["name"] == "Other Test Category"
 
+        revision = revisions_for(category_id)
+        assert len(revision) == 1
+        revision = revision[0]
+        assert revision["changes"] == {
+            "name": {
+                "old": "Test Category",
+                "new": "Other Test Category",
+            }
+        }
+        recorded_at = revision["recorded_at"]
+        assert recorded_at.tzinfo is not None
+        assert abs(recorded_at - datetime.now(UTC)) < timedelta(seconds=5)
+
     @staticmethod
     @pytest.mark.parametrize("name", ["", "    "])
     def test_patch_invalid_category_name_empty(category_type, name):
@@ -529,6 +593,9 @@ class TestCategoryRoutes:
         response = client.get(f"/categories/{category_id}")
         assert response.status_code == 200
         assert response.json()["name"] == "Test Category"
+
+        revision = revisions_for(category_id)
+        assert len(revision) == 0
 
     @staticmethod
     def test_patch_invalid_category_id():
@@ -564,6 +631,9 @@ class TestCategoryRoutes:
         assert response.status_code == 200
         assert response.json()["type_id"] == category_type
 
+        revision = revisions_for(category_id)
+        assert len(revision) == 0
+
     @staticmethod
     def test_patch_invalid_category_type_archived(category_type, other_category_type):
         client = TestClient(app)
@@ -588,6 +658,9 @@ class TestCategoryRoutes:
         assert response.status_code == 422
         assert response.json() == {"detail": "Type is archived"}
 
+        revision = revisions_for(category_id)
+        assert len(revision) == 0
+
     @staticmethod
     def test_patch_valid_category_no_change(category_type):
         client = TestClient(app)
@@ -608,6 +681,9 @@ class TestCategoryRoutes:
         response = client.get(f"/categories/{category_id}")
         assert response.status_code == 200
         assert all(response.json()[key] == body[key] for key in body)
+
+        revision = revisions_for(category_id)
+        assert len(revision) == 0
 
     @staticmethod
     def test_patch_valid_category_archived(category_type):
@@ -700,3 +776,48 @@ class TestCategoryRoutes:
         assert result["name"] == "Other Test Category"
         assert result["type_id"] == category_type
         assert result["archived"] is False
+
+    ### Revisions
+    @staticmethod
+    def test_category_revision_two_edits(category_type):
+        client = TestClient(app)
+
+        response = client.post(
+            "/categories",
+            json={
+                "name": "Test Category",
+                "description": "Test Category Description",
+                "type_id": category_type,
+                "cashback_eligibility": False,
+            },
+        )
+        assert response.status_code == 201
+        category_id = response.json()["id"]
+
+        response = client.patch(
+            f"/categories/{category_id}", json={"name": "Other Test Category"}
+        )
+        assert response.status_code == 200
+
+        response = client.patch(
+            f"/categories/{category_id}", json={"name": "Test Category Edited"}
+        )
+        assert response.status_code == 200
+
+        response = client.get(f"/categories/{category_id}/revisions")
+        assert response.status_code == 200
+        assert len(response.json()) == 2
+        revisions = response.json()
+        assert revisions[0]["changes"] == {
+            "name": {"old": "Test Category", "new": "Other Test Category"}
+        }
+        assert revisions[1]["changes"] == {
+            "name": {"old": "Other Test Category", "new": "Test Category Edited"}
+        }
+
+    @staticmethod
+    def test_category_revision_nonexistent_category():
+        client = TestClient(app)
+        response = client.get(f"/categories/{NON_EXISTENT_ID}/revisions")
+        assert response.status_code == 404
+        assert response.json()["detail"] == "Category not found"

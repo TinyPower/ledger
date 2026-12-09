@@ -1,4 +1,5 @@
 from collections.abc import Generator
+from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
 
@@ -7,9 +8,15 @@ from fastapi.exceptions import RequestValidationError
 from pydantic import ValidationError
 from sqlalchemy.orm import Session, selectinload
 
-from ledger.accounts.models import Account, AccountCurrency, AccountKind
+from ledger.accounts.models import (
+    Account,
+    AccountCurrency,
+    AccountKind,
+    AccountRevision,
+)
 from ledger.accounts.schemas import Account as AccountSchema
 from ledger.accounts.schemas import AccountCreate, AccountUpdate
+from ledger.accounts.schemas import AccountRevision as AccountRevisionSchema
 from ledger.config import settings
 from ledger.db import Database
 
@@ -66,6 +73,14 @@ def account_archive(id: UUID, session: SessionDep):
     row = session.query(Account).filter(Account.id == id).first()
     if row is None:
         raise HTTPException(status_code=404, detail="Account not found")
+    if not row.archived:
+        session.add(
+            AccountRevision(
+                account_id=row.id,
+                recorded_at=datetime.now(UTC),
+                changes={"archived": {"old": False, "new": True}},
+            )
+        )
     row.archived = True
     session.add(row)
     session.flush()
@@ -83,23 +98,63 @@ def account_edit(id: UUID, account: AccountUpdate, session: SessionDep):
     if row is None:
         raise HTTPException(status_code=404, detail="Account not found")
     changes = account.model_dump(exclude_unset=True)
-    merged = {
+    current = {
         "name": row.name,
         "description": row.description,
         "kind": row.kind,
         "currencies": {currency.code for currency in row.currencies},
     }
+    merged = current.copy()
     merged.update(changes)
     try:
         AccountCreate.model_validate(merged)
     except ValidationError as exc:
         raise RequestValidationError(exc.errors()) from exc
+    diff = {}
     for key, value in changes.items():
-        if key == "kind" and value is not None:
-            value = AccountKind(value)
-        if key == "currencies" and value is not None:
+        old = current[key]
+        new = set(value) if key == "currencies" else value
+        if old == new:
+            continue
+        if key == "currencies":
+            diff[key] = {
+                "old": sorted(old) if old is not None else [],
+                "new": sorted(new),
+            }
             value = [AccountCurrency(code=code) for code in value]
+        elif key == "kind":
+            diff[key] = {"old": old, "new": value}
+            value = AccountKind(value)
+        else:
+            diff[key] = {"old": old, "new": value}
         setattr(row, key, value)
+    if diff:
+        session.add(
+            AccountRevision(
+                account_id=row.id, recorded_at=datetime.now(UTC), changes=diff
+            )
+        )
     session.add(row)
     session.flush()
     return row
+
+
+@router.get(
+    "/{id}/revisions", response_model=list[AccountRevisionSchema], status_code=200
+)
+def account_get_revisions(id: UUID, session: SessionDep) -> list[AccountRevision]:
+    row = (
+        session.query(Account)
+        .options(selectinload(Account.currencies))
+        .filter(Account.id == id)
+        .first()
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail="Account not found")
+
+    return (
+        session.query(AccountRevision)
+        .filter(AccountRevision.account_id == id)
+        .order_by(AccountRevision.recorded_at)
+        .all()
+    )

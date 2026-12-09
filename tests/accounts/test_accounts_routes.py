@@ -1,4 +1,5 @@
 from collections.abc import Generator
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -12,11 +13,25 @@ from ledger.db import Database
 from routes import app
 
 db = Database(settings.test_database_url)
+NON_EXISTENT_ID = "00000000-0000-0000-0000-000000000000"
 
 
 def get_test_session() -> Generator[Session, None, None]:
     with db.session() as session:
         yield session
+
+
+def revisions_for(account_id: str):
+    client = TestClient(app)
+    response = client.get(f"/accounts/{account_id}/revisions")
+    assert response.status_code == 200
+    return [
+        {
+            "changes": row["changes"],
+            "recorded_at": datetime.fromisoformat(row["recorded_at"]),
+        }
+        for row in response.json()
+    ]
 
 
 app.dependency_overrides[get_session] = get_test_session
@@ -161,6 +176,14 @@ class TestAccountRoutes:
         assert result["currencies"] == ["USD"]
         assert result["kind"] == account_kind
 
+        revision = revisions_for(account_id)
+        assert len(revision) == 1
+        revision = revision[0]
+        assert revision["changes"] == {"name": {"old": "Test Account", "new": "Rent"}}
+        recorded_at = revision["recorded_at"]
+        assert recorded_at.tzinfo is not None
+        assert abs(datetime.now(UTC) - recorded_at) < timedelta(seconds=5)
+
     @staticmethod
     @pytest.mark.parametrize("account_kind", ["cash", "bank"])
     def test_patch_conflict(account_kind):
@@ -186,6 +209,9 @@ class TestAccountRoutes:
         assert response.status_code == 200
         assert response.json()["currencies"] == ["USD"]
 
+        revision = revisions_for(account_id)
+        assert len(revision) == 0
+
     @staticmethod
     @pytest.mark.parametrize("account_kind", ["cash", "card", "bank", "brokerage"])
     def test_archive(account_kind):
@@ -209,3 +235,62 @@ class TestAccountRoutes:
         response = client.get(f"/accounts/{account_id}")
         result = response.json()
         assert result["archived"] is True
+
+        revision = revisions_for(account_id)
+        assert len(revision) == 1
+        revision = revision[0]
+        assert revision["changes"] == {"archived": {"old": False, "new": True}}
+        recorded_at = revision["recorded_at"]
+        assert recorded_at.tzinfo is not None
+        assert abs(datetime.now(UTC) - recorded_at) < timedelta(seconds=5)
+
+    @staticmethod
+    def test_revisions_two_edits():
+        client = TestClient(app)
+        response = client.post(
+            "/accounts",
+            json={
+                "name": "Test Account",
+                "description": "Test Account Description",
+                "kind": "cash",
+                "currencies": ["USD"],
+            },
+        )
+        assert response.status_code == 201
+        account_id = response.json()["id"]
+
+        response = client.patch(
+            f"/accounts/{account_id}",
+            json={
+                "name": "Test Account Updated",
+            },
+        )
+        assert response.status_code == 200
+
+        response = client.patch(
+            f"/accounts/{account_id}",
+            json={
+                "description": "Test Account Description Updated",
+            },
+        )
+        assert response.status_code == 200
+
+        revision = revisions_for(account_id)
+        assert len(revision) == 2
+        assert revision[0]["changes"] == {
+            "name": {"old": "Test Account", "new": "Test Account Updated"}
+        }
+        assert revision[1]["changes"] == {
+            "description": {
+                "old": "Test Account Description",
+                "new": "Test Account Description Updated",
+            }
+        }
+
+    @staticmethod
+    def test_revisions_non_existant_id():
+        client = TestClient(app)
+
+        response = client.get(f"/accounts/{NON_EXISTENT_ID}/revisions")
+        assert response.status_code == 404
+        assert response.json() == {"detail": "Account not found"}

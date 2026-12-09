@@ -1,3 +1,4 @@
+import datetime
 from typing import Self
 from uuid import UUID
 
@@ -39,3 +40,12 @@ class CategoryUpdate(BaseModel):
             if self.name == "":
                 raise ValueError("Name cannot be empty")
         return self
+
+
+class CategoryRevision(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    category_id: UUID
+    recorded_at: datetime.datetime
+    changes: dict

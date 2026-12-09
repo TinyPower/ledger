@@ -1,4 +1,5 @@
 from collections.abc import Generator
+from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
 
@@ -7,9 +8,10 @@ from fastapi.exceptions import RequestValidationError
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
-from ledger.categories.models import Category
+from ledger.categories.models import Category, CategoryRevision
 from ledger.categories.schemas import Category as CategorySchema
 from ledger.categories.schemas import CategoryCreate, CategoryUpdate
+from ledger.categories.schemas import CategoryRevision as CategoryRevisionSchema
 from ledger.config import settings
 from ledger.db import Database
 from ledger.types.models import Type
@@ -62,6 +64,14 @@ def category_archive(id: UUID, session: SessionDep):
     data = session.query(Category).filter(Category.id == id).first()
     if data is None:
         raise HTTPException(status_code=404, detail="Category not found")
+    if not data.archived:
+        session.add(
+            CategoryRevision(
+                category_id=id,
+                recorded_at=datetime.now(UTC),
+                changes={"archived": {"old": False, "new": True}},
+            )
+        )
     data.archived = True
     session.flush()
     return True
@@ -81,20 +91,52 @@ def category_edit(id: UUID, category: CategoryUpdate, session: SessionDep):
         if type_row.archived:
             raise HTTPException(status_code=422, detail="Type is archived")
 
-    merged = {
+    current = {
         "name": row.name,
         "description": row.description,
         "type_id": row.type_id,
         "cashback_eligibility": row.cashback_eligibility,
     }
+    merged = current.copy()
     merged.update(changes)
 
     try:
         CategoryCreate.model_validate(merged)
     except ValidationError as exc:
         raise RequestValidationError(exc.errors()) from exc
-    for key, value in merged.items():
+    diff = {}
+    for key, value in changes.items():
+        old = current[key]
+        if old == value:
+            continue
+        if key == "type_id":
+            diff[key] = {"old": str(old), "new": str(value)}
+        else:
+            diff[key] = {"old": old, "new": value}
         setattr(row, key, value)
+    if diff:
+        session.add(
+            CategoryRevision(
+                category_id=id,
+                recorded_at=datetime.now(UTC),
+                changes=diff,
+            )
+        )
     session.add(row)
     session.flush()
     return row
+
+
+@router.get(
+    "/{id}/revisions", response_model=list[CategoryRevisionSchema], status_code=200
+)
+def category_get_revisions(id: UUID, session: SessionDep) -> list[CategoryRevision]:
+    row = session.query(Category).filter(Category.id == id).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Category not found")
+    return (
+        session.query(CategoryRevision)
+        .filter(CategoryRevision.category_id == id)
+        .order_by(CategoryRevision.recorded_at)
+        .all()
+    )

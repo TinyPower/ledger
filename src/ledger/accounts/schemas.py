@@ -1,3 +1,4 @@
+import datetime
 from typing import Literal, Self
 from uuid import UUID
 
@@ -89,3 +90,12 @@ class AccountUpdate(BaseModel):
         if self.name == "":
             raise ValueError("Account name cannot be empty.")
         return self
+
+
+class AccountRevision(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    account_id: UUID
+    recorded_at: datetime.datetime
+    changes: dict
