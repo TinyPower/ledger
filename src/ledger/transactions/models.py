@@ -1,11 +1,18 @@
+import enum
 import uuid
-from datetime import datetime, date, time
+from datetime import date, datetime, time
 
-from sqlalchemy import ForeignKey, DateTime
+from sqlalchemy import DateTime, Enum, ForeignKey, false
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 from uuid6 import uuid7
 
 from ledger.db import Base
+
+
+class RevisionAction(enum.StrEnum):
+    edit = "edit"
+    void = "void"
 
 
 class Transaction(Base):
@@ -30,3 +37,26 @@ class Transaction(Base):
     recorded_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
     )
+    voided: Mapped[bool] = mapped_column(
+        nullable=False, default=False, server_default=false()
+    )
+
+
+class TransactionRevision(Base):
+    __tablename__ = "transaction_revisions"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        primary_key=True, default=uuid7, nullable=False
+    )
+    transaction_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("transactions.id", ondelete="CASCADE"), nullable=False
+    )
+    recorded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    changes: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    action: Mapped[RevisionAction] = mapped_column(
+        Enum(RevisionAction, name="revision_action"), nullable=False
+    )
+    reason_summary: Mapped[str | None]
+    reason_note: Mapped[str | None]

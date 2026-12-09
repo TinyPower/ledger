@@ -1,5 +1,5 @@
 from collections.abc import Generator
-from datetime import datetime, UTC
+from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
 
@@ -8,15 +8,20 @@ from fastapi.exceptions import RequestValidationError
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
-from ledger.transactions.models import Transaction
-from ledger.transactions.schemas import Transaction as TransactionSchema
-from ledger.transactions.schemas import TransactionCreate, TransactionUpdate
-from ledger.config import settings
-from ledger.db import Database
-
 from ledger.accounts.models import Account
 from ledger.categories.models import Category
-from ledger.transactions.models import Transaction
+from ledger.config import settings
+from ledger.db import Database
+from ledger.transactions.models import RevisionAction, Transaction, TransactionRevision
+from ledger.transactions.schemas import (
+    Transaction as TransactionSchema,
+)
+from ledger.transactions.schemas import (
+    TransactionCreate,
+    TransactionUpdate,
+    TransactionVoid,
+)
+from ledger.transactions.schemas import TransactionRevision as TransactionRevisionSchema
 
 router = APIRouter(prefix="/transactions")
 db = Database(settings.database_url)
@@ -78,6 +83,8 @@ def transaction_edit(id: UUID, transaction: TransactionUpdate, session: SessionD
     if row is None:
         raise HTTPException(status_code=404, detail="Transaction not found")
 
+    saved = TransactionSchema.model_validate(row)
+    current = saved.model_dump(exclude={"id", "recorded_at", "voided"})
     changes = transaction.model_dump(exclude_unset=True)
 
     account_id = changes.get("account_id")
@@ -96,26 +103,35 @@ def transaction_edit(id: UUID, transaction: TransactionUpdate, session: SessionD
         if category.archived:
             raise HTTPException(status_code=422, detail="Category is archived")
 
-    merged = {
-        "account_id": row.account_id,
-        "category_id": row.category_id,
-        "occurred_date": row.occurred_date,
-        "occurred_time": row.occurred_time,
-        "occurred_timezone": row.occurred_timezone,
-        "amount": row.amount,
-        "currency": row.currency,
-        "summary": row.summary,
-        "note": row.note,
-    }
+    merged = current.copy()
     merged.update(changes)
 
     try:
-        TransactionCreate.model_validate(merged)
+        updated = TransactionCreate.model_validate(merged)
     except ValidationError as exc:
         raise RequestValidationError(exc.errors()) from exc
 
-    for key, value in merged.items():
-        setattr(row, key, value)
+    before = saved.model_dump(mode="json", exclude={"id", "recorded_at", "voided"})
+    after = updated.model_dump(mode="json", exclude={"id", "recorded_at", "voided"})
+
+    diff = {
+        key: {"old": before[key], "new": after[key]}
+        for key in merged
+        if before[key] != after[key]
+    }
+
+    if diff:
+        session.add(
+            TransactionRevision(
+                transaction_id=row.id,
+                recorded_at=datetime.now(UTC),
+                action=RevisionAction.edit,
+                changes=diff,
+            )
+        )
+
+    for key in diff:
+        setattr(row, key, getattr(updated, key))
 
     session.add(row)
     session.flush()
@@ -131,3 +147,43 @@ def transaction_edit(id: UUID, transaction: TransactionUpdate, session: SessionD
 #     session.delete(row)
 #     session.flush()
 #     return True
+
+
+@router.post("/{id}/void", response_model=bool, status_code=200)
+def transaction_void(id: UUID, session: SessionDep, void: TransactionVoid) -> bool:
+    row = session.query(Transaction).filter(Transaction.id == id).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Transaction not found")
+    if row.voided:
+        raise HTTPException(status_code=422, detail="Transaction already voided")
+    row.voided = True
+    session.add(
+        TransactionRevision(
+            transaction_id=id,
+            recorded_at=datetime.now(UTC),
+            action=RevisionAction.void,
+            reason_summary=void.reason_summary,
+            reason_note=void.reason_note,
+            changes={"voided": {"old": False, "new": True}},
+        )
+    )
+    session.add(row)
+    session.flush()
+    return True
+
+
+@router.get(
+    "/{id}/revisions", response_model=list[TransactionRevisionSchema], status_code=200
+)
+def transaction_get_revisions(
+    id: UUID, session: SessionDep
+) -> list[TransactionRevision]:
+    row = session.query(Transaction).filter(Transaction.id == id).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Transaction not found")
+    return (
+        session.query(TransactionRevision)
+        .filter(TransactionRevision.transaction_id == id)
+        .order_by(TransactionRevision.recorded_at)
+        .all()
+    )

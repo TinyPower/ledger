@@ -1,5 +1,5 @@
 from datetime import UTC, date, datetime, time
-from typing import Self
+from typing import Self, Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -56,6 +56,7 @@ class Transaction(TransactionCreate):
 
     id: UUID
     recorded_at: datetime
+    voided: bool = False
 
 
 class TransactionUpdate(BaseModel):
@@ -86,3 +87,29 @@ class TransactionUpdate(BaseModel):
         except ZoneInfoNotFoundError:
             raise ValueError(f"Invalid timezone for occurred_timezone: {value}")
         return value
+
+
+class TransactionVoid(BaseModel):
+    reason_summary: str
+    reason_note: str | None = None
+
+    @pydantic.model_validator(mode="after")
+    def reason_strip_whitespace(self):
+        self.reason_summary = self.reason_summary.strip()
+        if not self.reason_summary:
+            raise ValueError("Reason summary cannot be empty")
+        if self.reason_note is not None:
+            self.reason_note = self.reason_note.strip() or None
+        return self
+
+
+class TransactionRevision(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    transaction_id: UUID
+    recorded_at: datetime
+    action: Literal["edit", "void"]
+    reason_summary: str | None
+    reason_note: str | None
+    changes: dict
