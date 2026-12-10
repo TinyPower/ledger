@@ -49,6 +49,9 @@ def transaction_create(transaction: TransactionCreate, session: SessionDep):
         raise HTTPException(status_code=422, detail="Account not found")
     if account.archived:
         raise HTTPException(status_code=422, detail="Account is archived")
+    currency_codes = {currency.code for currency in account.currencies}
+    if transaction.currency not in currency_codes:
+        raise HTTPException(status_code=422, detail="Currency not in account")
 
     category = (
         session.query(Category).filter(Category.id == transaction.category_id).first()
@@ -65,8 +68,15 @@ def transaction_create(transaction: TransactionCreate, session: SessionDep):
 
 
 @router.get("", response_model=list[TransactionSchema], status_code=200)
-def transaction_get_al(session: SessionDep):
-    return session.query(Transaction).all()
+def transaction_get_all(
+    session: SessionDep, account_id: UUID | None = None, category_id: UUID | None = None
+):
+    query = session.query(Transaction)
+    if account_id is not None:
+        query = query.filter(Transaction.account_id == account_id)
+    if category_id is not None:
+        query = query.filter(Transaction.category_id == category_id)
+    return query.all()
 
 
 @router.get("/{id}", response_model=TransactionSchema, status_code=200)
@@ -108,6 +118,14 @@ def transaction_edit(id: UUID, transaction: TransactionUpdate, session: SessionD
 
     try:
         updated = TransactionCreate.model_validate(merged)
+        account = (
+            session.query(Account).filter(Account.id == updated.account_id).first()
+        )
+        if account is None:
+            raise HTTPException(status_code=422, detail="Account not found")
+        currency_code = {currency.code for currency in account.currencies}
+        if updated.currency not in currency_code:
+            raise HTTPException(status_code=422, detail="Currency not in account")
     except ValidationError as exc:
         raise RequestValidationError(exc.errors()) from exc
 

@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
-from ledger.accounts.models import Account, AccountKind
+from ledger.accounts.models import Account, AccountCurrency, AccountKind
 from ledger.categories.models import Category
 from ledger.config import settings
 from ledger.db import Database
@@ -44,6 +44,8 @@ class TestTransactionRoutes:
             row = Account(name="Test Account", kind=AccountKind.cash)
             session.add(row)
             session.flush()
+            session.add(AccountCurrency(account_id=row.id, code="USD"))
+            session.add(AccountCurrency(account_id=row.id, code="HKD"))
             return str(row.id)
 
     @pytest.fixture
@@ -52,6 +54,7 @@ class TestTransactionRoutes:
             row = Account(name="Test Account", kind=AccountKind.cash)
             session.add(row)
             session.flush()
+            session.add(AccountCurrency(account_id=row.id, code="USD"))
             return str(row.id)
 
     @pytest.fixture
@@ -214,6 +217,25 @@ class TestTransactionRoutes:
             )
             assert response.status_code == 422
 
+        def test_create_invalid_transaction_wrong_currency(
+            self, other_account_id, category_id
+        ):
+            client = TestClient(app)
+            response = client.post(
+                "/transactions",
+                json={
+                    "account_id": other_account_id,
+                    "category_id": category_id,
+                    "occurred_date": date(2026, 12, 1).isoformat(),
+                    "occurred_timezone": "Asia/Hong_Kong",
+                    "amount": 100,
+                    "currency": "EUR",
+                    "summary": "Test Summary",
+                },
+            )
+            assert response.status_code == 422
+            assert response.json() == {"detail": "Currency not in account"}
+
     class TestTransactionGet:
         def test_get_valid_transaction_id(self, account_id, category_id):
             client = TestClient(app)
@@ -293,6 +315,94 @@ class TestTransactionRoutes:
             assert result["amount"] == 100
             assert result["currency"] == "USD"
             assert result["summary"] == "Test Summary"
+
+        def test_get_valid_transaction_full_two_accounts(
+            self, account_id, other_account_id, category_id, other_category_id
+        ):
+            client = TestClient(app)
+            response = client.post(
+                "/transactions",
+                json={
+                    "account_id": account_id,
+                    "category_id": category_id,
+                    "occurred_date": datetime.now(ZoneInfo("Asia/Hong_Kong"))
+                    .date()
+                    .isoformat(),
+                    "occurred_timezone": "Asia/Hong_Kong",
+                    "amount": 100,
+                    "currency": "USD",
+                    "summary": "Test Summary",
+                },
+            )
+            assert response.status_code == 201
+            transaction_1 = response.json()["id"]
+
+            response = client.post(
+                "/transactions",
+                json={
+                    "account_id": other_account_id,
+                    "category_id": other_category_id,
+                    "occurred_date": datetime.now(ZoneInfo("Asia/Hong_Kong"))
+                    .date()
+                    .isoformat(),
+                    "occurred_timezone": "Asia/Hong_Kong",
+                    "amount": 200,
+                    "currency": "USD",
+                    "summary": "Test Summary",
+                },
+            )
+            assert response.status_code == 201
+            transaction_2 = response.json()["id"]
+
+            response = client.get("/transactions")
+            assert response.status_code == 200
+            assert len(response.json()) == 2
+            assert {row["id"] for row in response.json()} == {
+                transaction_1,
+                transaction_2,
+            }
+
+            response = client.get(
+                "/transactions", params={"account_id": other_account_id}
+            )
+            assert response.status_code == 200
+            assert len(response.json()) == 1
+            assert {row["id"] for row in response.json()} == {transaction_2}
+
+            response = client.get("/transactions", params={"category_id": category_id})
+            assert response.status_code == 200
+            assert len(response.json()) == 1
+            assert {row["id"] for row in response.json()} == {transaction_1}
+
+            response = client.get(
+                "/transactions",
+                params={"account_id": account_id, "category_id": other_category_id},
+            )
+            assert response.status_code == 200
+            assert len(response.json()) == 0
+
+        def test_get_invalid_transaction_full_non_uuid(self):
+            client = TestClient(app)
+
+            response = client.get("/transactions", params={"account_id": "not_a_uuid"})
+            assert response.status_code == 422
+
+            response = client.get("/transactions", params={"category_id": "not_a_uuid"})
+            assert response.status_code == 422
+
+        def test_get_valid_transaction_full_empty_account(self, account_id):
+            client = TestClient(app)
+
+            response = client.get("/transactions", params={"account_id": account_id})
+            assert response.status_code == 200
+            assert len(response.json()) == 0
+
+        def test_get_valid_transaction_full_empty_category(self, category_id):
+            client = TestClient(app)
+
+            response = client.get("/transactions", params={"category_id": category_id})
+            assert response.status_code == 200
+            assert len(response.json()) == 0
 
     class TestTransactionsPatch:
         @pytest.mark.parametrize(
@@ -598,6 +708,66 @@ class TestTransactionRoutes:
             assert result["occurred_timezone"] == "Asia/Hong_Kong"
             assert result["amount"] == 100
             assert result["currency"] == "USD"
+
+            response = client.get(f"/transactions/{transaction_id}/revisions")
+            assert response.status_code == 200
+            assert len(response.json()) == 0
+
+        def test_patch_transaction_wrong_currency(self, account_id, category_id):
+            client = TestClient(app)
+            response = client.post(
+                "/transactions",
+                json={
+                    "account_id": account_id,
+                    "category_id": category_id,
+                    "occurred_date": datetime.now(ZoneInfo("Asia/Hong_Kong"))
+                    .date()
+                    .isoformat(),
+                    "occurred_timezone": "Asia/Hong_Kong",
+                    "amount": 100,
+                    "currency": "USD",
+                    "summary": "Test Summary",
+                },
+            )
+            assert response.status_code == 201
+            transaction_id = response.json()["id"]
+
+            response = client.patch(
+                f"/transactions/{transaction_id}", json={"currency": "EUR"}
+            )
+            assert response.status_code == 422
+            assert response.json() == {"detail": "Currency not in account"}
+
+            response = client.get(f"/transactions/{transaction_id}/revisions")
+            assert response.status_code == 200
+            assert len(response.json()) == 0
+
+        def test_patch_transaction_wrong_account_currency(
+            self, account_id, other_account_id, category_id
+        ):
+            client = TestClient(app)
+            response = client.post(
+                "/transactions",
+                json={
+                    "account_id": account_id,
+                    "category_id": category_id,
+                    "occurred_date": datetime.now(ZoneInfo("Asia/Hong_Kong"))
+                    .date()
+                    .isoformat(),
+                    "occurred_timezone": "Asia/Hong_Kong",
+                    "amount": 100,
+                    "currency": "HKD",
+                    "summary": "Test Summary",
+                },
+            )
+            assert response.status_code == 201
+            transaction_id = response.json()["id"]
+
+            response = client.patch(
+                f"/transactions/{transaction_id}", json={"account_id": other_account_id}
+            )
+            assert response.status_code == 422
+            assert response.json() == {"detail": "Currency not in account"}
 
             response = client.get(f"/transactions/{transaction_id}/revisions")
             assert response.status_code == 200
