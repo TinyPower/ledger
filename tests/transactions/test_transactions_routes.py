@@ -1,5 +1,5 @@
 from collections.abc import Generator
-from datetime import UTC, datetime, timedelta, date
+from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -11,7 +11,7 @@ from ledger.accounts.models import Account, AccountCurrency, AccountKind
 from ledger.categories.models import Category
 from ledger.config import settings
 from ledger.db import Database
-from ledger.transactions.models import Transaction, RevisionAction
+from ledger.transactions.models import RevisionAction, Transaction
 from ledger.transactions.routes import get_session
 from ledger.types.models import Direction, Type
 from routes import app

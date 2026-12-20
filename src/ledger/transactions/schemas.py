@@ -1,5 +1,5 @@
-from datetime import UTC, date, datetime, time
-from typing import Self, Literal
+from datetime import date, datetime, time
+from typing import Literal, Self
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 

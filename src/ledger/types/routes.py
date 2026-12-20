@@ -1,5 +1,5 @@
 from collections.abc import Generator
-from datetime import datetime, UTC
+from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
 
@@ -12,8 +12,8 @@ from ledger.config import settings
 from ledger.db import Database
 from ledger.types.models import Type, TypeRevision
 from ledger.types.schemas import Type as TypeSchema
-from ledger.types.schemas import TypeRevision as TypeRevisionSchema
 from ledger.types.schemas import TypeCreate, TypeUpdate
+from ledger.types.schemas import TypeRevision as TypeRevisionSchema
 
 router = APIRouter(prefix="/types")
 db = Database(settings.database_url)
@@ -89,20 +89,20 @@ def types_edit(id: UUID, types: TypeUpdate, session: SessionDep):
         TypeCreate.model_validate(merged)
     except ValidationError as exc:
         raise RequestValidationError(exc.errors()) from exc
-    dict = {}
+    changes_dict = {}
     for key, value in merged.items():
         old = current[key]
         new = value
         if old == new:
             continue
-        dict[key] = {"old": old, "new": new}
+        changes_dict[key] = {"old": old, "new": new}
         setattr(row, key, value)
-    if dict:
+    if changes_dict:
         session.add(
             TypeRevision(
                 type_id=row.id,
                 recorded_at=datetime.now(UTC),
-                changes=dict,
+                changes=changes_dict,
             )
         )
     session.add(row)

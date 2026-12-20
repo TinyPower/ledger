@@ -1,5 +1,5 @@
 from collections.abc import Generator
-from datetime import datetime, UTC, timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -10,7 +10,6 @@ from ledger.config import settings
 from ledger.db import Database
 from ledger.types.models import Type, TypeRevision
 from ledger.types.routes import get_session
-from ledger.types.schemas import TypeRevision as TypeRevisionSchema
 from routes import app
 
 db = Database(settings.test_database_url)

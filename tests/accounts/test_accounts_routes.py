@@ -1,10 +1,6 @@
-from typing import Literal
-
-from ledger.transactions.models import Transaction, TransactionRevision
-from ledger.categories.models import Category, CategoryRevision
-from ledger.types.models import Direction, Type, TypeRevision
 from collections.abc import Generator
-from datetime import UTC, datetime, timedelta, date
+from datetime import UTC, date, datetime, timedelta
+from typing import Literal
 
 import pytest
 from fastapi.testclient import TestClient
@@ -18,8 +14,11 @@ from ledger.accounts.models import (
     AccountRevision,
 )
 from ledger.accounts.routes import get_session
+from ledger.categories.models import Category, CategoryRevision
 from ledger.config import settings
 from ledger.db import Database
+from ledger.transactions.models import Transaction, TransactionRevision
+from ledger.types.models import Direction, Type, TypeRevision
 from routes import app
 
 db = Database(settings.test_database_url)
@@ -457,7 +456,6 @@ class TestBalanceRoutes:
             },
         )
         assert response.status_code == 201
-        transaction_income = response.json()["id"]
 
         response = client.post(
             "/transactions",

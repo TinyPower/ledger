@@ -3,12 +3,14 @@ from logging.config import fileConfig
 from sqlalchemy import engine_from_config, pool
 
 from alembic import context
-from ledger.accounts import models as account_models
-from ledger.types import models as type_models
-from ledger.categories import models as category_models
-from ledger.transactions import models as transaction_models
+
+# Imported so their tables register on Base.metadata for autogenerate.
+from ledger.accounts import models as account_models  # noqa: F401
+from ledger.categories import models as category_models  # noqa: F401
 from ledger.config import settings
 from ledger.db import Base
+from ledger.transactions import models as transaction_models  # noqa: F401
+from ledger.types import models as type_models  # noqa: F401
 
 
 def database_url() -> str:

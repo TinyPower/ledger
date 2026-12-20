@@ -9,7 +9,6 @@ from uuid6 import uuid7
 from ledger.transactions.schemas import (
     TransactionCreate,
     TransactionUpdate,
-    Transaction,
 )
 
 

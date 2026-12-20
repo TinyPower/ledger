@@ -5,17 +5,17 @@ Revises: 58a71e45e723
 Create Date: 2026-11-10 11:11:00.151436
 
 """
-from typing import Sequence, Union
+from collections.abc import Sequence
 
-from alembic import op
 import sqlalchemy as sa
 
+from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = '14491f4a8f11'
-down_revision: Union[str, Sequence[str], None] = '58a71e45e723'
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+down_revision: str | Sequence[str] | None = '58a71e45e723'
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
